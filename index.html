@@ -144,6 +144,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
 .form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; align-items: end; }
 .f2 { grid-column: span 2; }
 .f3 { grid-column: span 3; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
 .field input, .field select { width: 100%; height: 46px; padding: 0 12px; font: 400 16px var(--f-body); color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: 12px; font-variant-numeric: tabular-nums; }
 .field input:focus, .field select:focus { border-color: var(--accent); background: var(--surface); }
@@ -292,7 +293,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
     'upper-row':   { n: 'Plate-loaded upper back row', plate: { base: 0, what: 'empty' } },
     'leg-press':   { n: 'Leg press', stack: 'leg-press', then: 'leg-press-pl' },
     'leg-press-pl': { n: 'Plate-loaded leg press', plate: { base: 62, what: 'sled' } },
-    'calf':        { n: 'Plate-loaded calf raise', plate: { base: 11, what: 'empty' } },
+    'calf':        { n: 'Plate-loaded calf raise', plate: { base: 11, what: 'empty', one: true } },
     'hack':        { n: 'Plate-loaded hack squat', plate: { base: 42, what: 'empty' } },
     'leg-curl':    { n: 'Leg curl', stack: 'leg-curl' },
     'rdl':         { n: 'RDL' }
@@ -311,6 +312,14 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
     { id: 'Upper', c: '--plate-green',  ex: PUSH.concat(PULL) },
     { id: 'Lower', c: '--plate-white',  ex: LEGS }
   ];
+
+  /* Sets per session. Your own choice is saved as a 'sets' entry; these are the defaults. */
+  var SETS_DEF = { Push: 3, Pull: 3, Legs: 3, Upper: 2, Lower: 2 };
+  function setsFor(sid) {
+    var e = entries.filter(function (x) { return x.kind === 'sets' && x.s === sid; }).sort(byNewest)[0];
+    return e ? e.n : (SETS_DEF[sid] || 3);
+  }
+  function range(n) { var o = []; for (var i = 0; i < n; i++) o.push(i); return o; }
 
   /* Pin stacks. Plate weights are as printed on each stack, in kg. The 'precor' stack is the one under the lat pulldown, seated row, lateral raise and both tricep cables. The small add-on pin adds its weight on top of any plate,
      which gives the in-between steps. */
@@ -333,11 +342,13 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
   }
   function stackOpt(name, kg) { return stackOpts(name).filter(function (o) { return Math.abs(o.v - kg) < 0.01; })[0] || null; }
 
-  /* Plate-loaded machines: the plates to put on each side. 1.25 kg is the smallest plate, so totals move in 2.5 kg steps. */
+  /* Plate-loaded machines: the plates to load. Most machines take plates on both sides (totals move in 2.5 kg steps);
+     a machine with a single loading pin ('one', like the calf raise) takes the whole amount on that pin (1.25 kg steps). */
   var PLATE_SET = [25, 20, 15, 10, 5, 2.5, 1.25];
   var PL_FACTOR = 0.85;
+  function plSides(id) { return EX[id].plate && EX[id].plate.one ? 1 : 2; }
   function plateSplit(id, kg) {
-    var left = Math.round((kg - EX[id].plate.base) / 2 * 100) / 100, out = [];
+    var left = Math.round((kg - EX[id].plate.base) / plSides(id) * 100) / 100, out = [];
     if (left < -0.001) return null;
     PLATE_SET.forEach(function (p) { while (left >= p - 0.001) { out.push(p); left = Math.round((left - p) * 100) / 100; } });
     return { plates: out, miss: left };
@@ -472,6 +483,11 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
       if (sp !== null && !(sp > 0 && sp <= 50)) sp = null;
       return { id: id, kind: 'pref', ex: r.ex, target: tg, step: sp, date: r.date, at: at };
     }
+    if (r.kind === 'sets') {
+      var sn = Number(r.n);
+      if (typeof r.s !== 'string' || !SESS.some(function (s) { return s.id === r.s; }) || !(sn >= 1 && sn <= 6 && Math.round(sn) === sn)) return null;
+      return { id: id, kind: 'sets', s: r.s, n: sn, date: r.date, at: at };
+    }
     if (r.kind === 'order') {
       if (typeof r.s !== 'string' || !SESS.some(function (s) { return s.id === r.s; }) || !Array.isArray(r.ids)) return null;
       var oids = r.ids.filter(function (x) { return typeof x === 'string' && has(EX, x); }).slice(0, 30);
@@ -484,7 +500,9 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
       var sk = typeof r.stack === 'string' && has(STACKS, r.stack) ? r.stack : null;
       var bs = r.base === null || r.base === undefined || r.base === '' ? null : Number(r.base);
       if (bs !== null && !(bs >= 0 && bs <= 200)) bs = null;
-      return { id: id, kind: 'custom', ex: r.ex, name: nm, type: ty, stack: sk, base: bs, date: r.date, at: at };
+      var cu = { id: id, kind: 'custom', ex: r.ex, name: nm, type: ty, stack: sk, base: bs, date: r.date, at: at };
+      if (typeof r.one === 'boolean') cu.one = r.one;
+      return cu;
     }
     return null;
   }
@@ -561,6 +579,8 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
       o.each = true;
     } else if (t === 'plate') {
       o.plate = { base: c.base !== null ? c.base : (b.plate ? b.plate.base : 0), what: b.plate ? b.plate.what : 'empty' };
+      var one = typeof c.one === 'boolean' ? c.one : !!(b.plate && b.plate.one);
+      if (one) o.plate.one = true;
     }
     return o;
   }
@@ -591,7 +611,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
   function snapTarget(id, kg) {
     var ex = EX[id];
     if (ex.stack) { return stackOpts(ex.stack).slice().sort(function (a, b) { return Math.abs(a.v - kg) - Math.abs(b.v - kg) || a.v - b.v; })[0].v; }
-    if (ex.plate) { var b = ex.plate.base; return Math.max(b, b + Math.round((kg - b) / 2.5) * 2.5); }
+    if (ex.plate) { var b = ex.plate.base, q = ex.plate.one ? 1.25 : 2.5; return Math.max(b, b + Math.round((kg - b) / q) * q); }
     return Math.round(kg * 100) / 100;
   }
   function hitRule(last) { return last.reps.filter(function (r) { return r >= 8; }).length * 2 > last.reps.length; }
@@ -632,18 +652,19 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
     var s = plateSplit(id, kg);
     if (!s) return ic('target') + 'Below the ' + nm;
     if (s.miss > 0.001) {
-      var near = Math.round((pl.base + 2 * ((kg - pl.base) / 2 - s.miss)) * 100) / 100;
-      return ic('target') + 'Not loadable exactly. Closest is <b>' + fmtKg(near) + ' kg</b>: ' + (near > pl.base ? chips(plateSplit(id, near).plates) + ' each side' : 'no plates');
+      var sd = plSides(id), near = Math.round((pl.base + sd * ((kg - pl.base) / sd - s.miss)) * 100) / 100;
+      return ic('target') + 'Not loadable exactly. Closest is <b>' + fmtKg(near) + ' kg</b>: ' + (near > pl.base ? chips(plateSplit(id, near).plates) + (pl.one ? ' in total' : ' each side') : 'no plates');
     }
     if (!s.plates.length) return ic('target') + 'No plates, just the ' + nm;
-    return ic('target') + 'Each side: ' + chips(s.plates) + '<span>on the ' + nm + '</span>';
+    return ic('target') + (pl.one ? 'Load in total: ' : 'Each side: ') + chips(s.plates) + '<span>on the ' + nm + '</span>';
   }
   function targetLoad(id, last) {
     if (!EX[id].plate) return '';
     var kg = shownTarget(id, last);
     var s = kg ? plateSplit(id, kg) : null;
     if (!s || s.miss > 0.001 || !s.plates.length) return '';
-    return '<span class="load">' + (last ? 'Load each side:' : 'Start, each side:') + chips(s.plates) + '</span>';
+    var one = EX[id].plate.one;
+    return '<span class="load">' + (one ? (last ? 'Load in total:' : 'Start, in total:') : (last ? 'Load each side:' : 'Start, each side:')) + chips(s.plates) + '</span>';
   }
   function tipHtml(id, last) {
     if (!stackMaxed(id, last)) return '';
@@ -703,7 +724,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
   function lDraft(ex) {
     if (!ui.dl[ex]) {
       var l = liftsFor(ex)[0];
-      ui.dl[ex] = { kg: defKg(ex, l), reps: ['', '', ''], date: todayStr(), touched: false };
+      ui.dl[ex] = { kg: defKg(ex, l), reps: [], date: todayStr(), touched: false };
     }
     var dd = ui.dl[ex];
     if (!dd.touched && !dd.kg) dd.kg = defKg(ex, liftsFor(ex)[0]);
@@ -763,7 +784,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
         '<form class="form" data-form="lift" data-ex="' + id + '" autocomplete="off">' +
         kgField(id, d, 'f2', 'Weight (' + (ex.each ? 'kg each' : 'kg') + ')') +
         '<div class="field f2"><label for="date-' + id + '">Date</label><input id="date-' + id + '" type="date" data-draft="lift" data-ex="' + id + '" data-field="date" value="' + esc(d.date) + '"></div>' +
-        [0, 1, 2].map(function (i) { return '<div class="field"><label for="rep-' + id + '-' + i + '">Set ' + (i + 1) + '</label><input id="rep-' + id + '-' + i + '" type="text" inputmode="numeric" data-draft="lift" data-ex="' + id + '" data-field="r' + i + '" value="' + esc(d.reps[i]) + '" placeholder="reps"></div>'; }).join('') +
+        range(setsFor(ui.session)).map(function (i) { return '<div class="field"><label for="rep-' + id + '-' + i + '">Set ' + (i + 1) + '</label><input id="rep-' + id + '-' + i + '" type="text" inputmode="numeric" data-draft="lift" data-ex="' + id + '" data-field="r' + i + '" value="' + esc(d.reps[i] || '') + '" placeholder="reps"></div>'; }).join('') +
         '<button class="btn" type="submit"' + dis + '>' + ic('check') + 'Save</button></form>' +
         msgHtml('ex:' + id) +
         (hist.length ? '<div class="linked"><span class="linked-l">Best weight ' + fmtKg(Math.max.apply(null, hist.map(function (h) { return h.kg; }))) + ' kg</span><span class="linked-v">Est. max ' + fmtKg(pr.best) + ' kg</span></div>' : '') +
@@ -834,7 +855,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
       '<div class="chips" role="group" aria-label="Session">' + SESS.map(function (x) {
         return '<button type="button" class="chip" data-act="session" data-v="' + x.id + '" aria-pressed="' + (x.id === ui.session) + '"><span class="plate" style="--c:var(' + x.c + ')"></span>' + x.id + '</button>';
       }).join('') + '</div>' +
-      '<p class="hint">3 sets to failure at about 8 reps. When most sets reach 8, add weight.</p>' +
+      '<p class="hint">' + setsFor(cur.id) + (setsFor(cur.id) === 1 ? ' set' : ' sets') + ' to failure at about 8 reps. When most sets reach 8, add weight. <button type="button" class="link" data-act="tab" data-v="settings">Change sets</button></p>' +
       '<div class="linked"><span class="linked-l">' + esc(LINK[cur.id]) + '</span><span class="linked-v">' + Math.round(sessionVolume(vis)).toLocaleString('en-GB') + ' kg lifted, last 7 days</span></div>' +
       '<div class="toolbar">' + modeToggle() + '<button type="button" class="ghost" data-act="reorder">' + ic('reorder') + (ui.reorder ? 'Done' : 'Reorder') + '</button></div>' +
       (ui.reorder ? reorderPanel(cur) : (ui.mode === 'workout' ? '<p class="prog">' + vis.filter(function (x) { return liftsFor(x).some(function (h) { return h.date === todayStr(); }); }).length + ' of ' + vis.length + ' lifts logged today</p>' : '') +
@@ -1036,7 +1057,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
       tipHtml(id, last) + (tod ? '<p class="badge good wk-done">' + ic('check') + 'Logged today: ' + fmtKg(tod.kg) + ' kg × ' + tod.reps.join(' · ') + '</p>' : '') +
       '<form class="form" data-form="lift" data-ex="' + id + '" autocomplete="off">' +
       kgField(id, d, 'f3', 'Weight today (' + unit + ')') +
-      [0, 1, 2].map(function (i) { return '<div class="field"><label for="rep-' + id + '-' + i + '">Set ' + (i + 1) + '</label><input id="rep-' + id + '-' + i + '" type="text" inputmode="numeric" data-draft="lift" data-ex="' + id + '" data-field="r' + i + '" value="' + esc(d.reps[i]) + '" placeholder="' + (last && last.reps[i] ? last.reps[i] : 'reps') + '"></div>'; }).join('') +
+      range(setsFor(ui.session)).map(function (i) { return '<div class="field"><label for="rep-' + id + '-' + i + '">Set ' + (i + 1) + '</label><input id="rep-' + id + '-' + i + '" type="text" inputmode="numeric" data-draft="lift" data-ex="' + id + '" data-field="r' + i + '" value="' + esc(d.reps[i] || '') + '" placeholder="' + (last && last.reps[i] ? last.reps[i] : 'reps') + '"></div>'; }).join('') +
       '<div class="wk-act f3"><button class="btn" type="submit"' + dis + '>' + ic('check') + 'Save</button>' +
       (last ? '<button type="button" class="btn alt" data-act="same" data-ex="' + id + '"' + dis + '>' + ic('repeat') + 'Repeat last</button>' : '') + '</div></form>' +
       msgHtml('ex:' + id) + '</article>';
@@ -1087,8 +1108,9 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
     var l = liftsFor(id)[0], k = 'ex:' + id;
     if (!l) { flash(k, 'Nothing logged yet to repeat.', true); return; }
     try {
-      await store.add({ kind: 'lift', ex: id, date: todayStr(), kg: l.kg, reps: l.reps.slice(), at: Date.now() });
-      flash(k, 'Saved ' + fmtKg(l.kg) + ' kg × ' + l.reps.join(' · ') + '.');
+      var rr = l.reps.slice(0, setsFor(ui.session));
+      await store.add({ kind: 'lift', ex: id, date: todayStr(), kg: l.kg, reps: rr, at: Date.now() });
+      flash(k, 'Saved ' + fmtKg(l.kg) + ' kg × ' + rr.join(' · ') + '.');
     } catch (x) { flash(k, 'Could not save. Check your connection and try again.', true); }
   }
   function recordsPanel() {
@@ -1245,7 +1267,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
     ui.setOpen = id;
     ui.sd = { ex: id, target: overrideActive(id) ? fmtKg(p.target) : '', step: p && p.step !== null ? fmtKg(p.step) : '' };
     var x = EX[id];
-    ui.xd = { ex: id, name: x.n, type: typeOfEx(x), stack: x.stack || (EX_BASE[id].stack || 'precor'), base: x.plate ? fmtKg(x.plate.base) : (EX_BASE[id].plate ? fmtKg(EX_BASE[id].plate.base) : '') };
+    ui.xd = { ex: id, name: x.n, type: typeOfEx(x), stack: x.stack || (EX_BASE[id].stack || 'precor'), base: x.plate ? fmtKg(x.plate.base) : (EX_BASE[id].plate ? fmtKg(EX_BASE[id].plate.base) : ''), one: x.plate ? (x.plate.one ? '1' : '2') : (EX_BASE[id].plate && EX_BASE[id].plate.one ? '1' : '2') };
   }
   /* The name and equipment form that sits above the target and jump form for each lift. */
   function exDefForm(id) {
@@ -1257,9 +1279,10 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
       (lock ? '' : '<div class="field"><label for="xt-' + id + '">Equipment</label><select id="xt-' + id + '" data-draft="xd" data-field="type">' + TYPES.map(function (t) { return opt(t, TYPE_LABEL[t], d.type); }).join('') + '</select></div>') +
       (d.type === 'stack' && !lock ? '<div class="field"><label for="xs-' + id + '">Which stack</label><select id="xs-' + id + '" data-draft="xd" data-field="stack">' + Object.keys(STACK_LABEL).map(function (s) { return opt(s, STACK_LABEL[s], d.stack); }).join('') + '</select></div>' : '') +
       (d.type === 'plate' || lock ? '<div class="field"><label for="xb-' + id + '">Empty weight (kg)</label><input id="xb-' + id + '" type="text" inputmode="decimal" data-draft="xd" data-field="base" value="' + esc(d.base) + '" placeholder="0"></div>' : '') +
+      (d.type === 'plate' && !lock ? '<div class="field"><label for="xo-' + id + '">Plates go on</label><select id="xo-' + id + '" data-draft="xd" data-field="one">' + opt('2', 'Both sides', d.one) + opt('1', 'One pin', d.one) + '</select></div>' : '') +
       '<div class="full acts"><button class="btn" type="submit"' + dis + '>' + ic('check') + 'Save exercise</button>' + (cust ? '<button type="button" class="link" data-act="xd-reset" data-ex="' + id + '">Back to default</button>' : '') + '</div>' +
       msgHtml('xd:' + id) +
-      '<p class="hint full">Equipment decides the weight picker: a pin list for a stack, per-hand weights for dumbbells, or plates per side for plate-loaded. Your logged history stays with the exercise.' + (d.type === 'plate' || lock ? ' Empty weight is what the machine weighs with no plates on, so the plates per side can be worked out. Use 0 if you are not sure.' : '') + '</p></form>';
+      '<p class="hint full">Equipment decides the weight picker: a pin list for a stack, per-hand weights for dumbbells, or plates to load for plate-loaded. Your logged history stays with the exercise.' + (d.type === 'plate' || lock ? ' Empty weight is what the machine weighs with no plates on, so the plates to load can be worked out. Choose One pin for a machine with a single loading pin, so the app shows the total plates instead of halving them. Use 0 if you are not sure.' : '') + '</p></form>';
   }
   async function saveExDef(id) {
     var d = ui.xd, k = 'xd:' + id;
@@ -1273,6 +1296,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
       var bs = String(d.base).trim() === '' ? 0 : num(d.base);
       if (!(bs >= 0 && bs <= 200)) { flash(k, 'Enter the empty weight in kg, for example 20, or 0 if you are not sure.', true); return; }
       o.base = bs;
+      if (id !== 'leg-press-pl') o.one = d.one === '1';
     }
     var cur = customFor(id);
     try {
@@ -1300,9 +1324,29 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
     }
     return s + '</li>';
   }
+  function setsPanel() {
+    var dis = store.mode === 'pending' ? ' disabled' : '';
+    return '<div class="panel"><h2 class="h2">' + ic('sliders') + 'Sets per session</h2>' +
+      '<p class="hint">How many sets to log for every exercise on that day. Changing it only affects new entries.</p><ul class="list">' +
+      SESS.map(function (x) {
+        var n = setsFor(x.id);
+        return '<li><span class="when"><span class="plate" style="--c:var(' + x.c + ')"></span> ' + x.id + '</span><span class="acts"><label class="sr" for="sets-' + x.id + '">Sets for ' + x.id + '</label>' +
+          '<select id="sets-' + x.id + '" data-draft="sets" data-s="' + x.id + '"' + dis + '>' + range(6).map(function (i) { return '<option value="' + (i + 1) + '"' + (i + 1 === n ? ' selected' : '') + '>' + (i + 1) + (i ? ' sets' : ' set') + '</option>'; }).join('') + '</select></span></li>';
+      }).join('') + '</ul>' + msgHtml('sets') + '</div>';
+  }
+  async function saveSets(sid, v) {
+    var n = Number(v);
+    if (!(n >= 1 && n <= 6) || n === setsFor(sid)) return;
+    var o = { kind: 'sets', s: sid, n: n, date: todayStr(), at: Date.now() };
+    var cur = entries.filter(function (e) { return e.kind === 'sets' && e.s === sid; }).sort(byNewest)[0];
+    try {
+      if (cur) await store.replace(cur.id, o); else await store.add(o);
+      flash('sets', sid + ' set to ' + n + (n === 1 ? ' set.' : ' sets.'));
+    } catch (e) { flash('sets', 'Could not save. Check your connection and try again.', true); }
+  }
   function viewSettings() {
     var groups = [['Push', PUSH], ['Pull', PULL], ['Legs', sessionEx(SESS[2])]];
-    return '<section class="stack" id="settings"><div class="panel"><h2 class="h2">' + ic('sliders') + 'Exercises, targets and jumps</h2>' +
+    return '<section class="stack" id="settings">' + setsPanel() + '<div class="panel"><h2 class="h2">' + ic('sliders') + 'Exercises, targets and jumps</h2>' +
       '<p class="hint">Tap a lift to rename it, switch it between cable stack, dumbbell and plate-loaded, change the weight the app suggests next, or change how big each jump is. Upper uses Push and Pull, and Lower uses Legs, so they share these settings.</p></div>' +
       groups.map(function (g) { return '<div class="panel"><h2 class="h2">' + g[0] + '</h2><ul class="list">' + g[1].map(setRow).join('') + '</ul></div>'; }).join('') + '</section>';
   }
@@ -1416,12 +1460,12 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
   /* ---------- actions ---------- */
   async function saveLift(id) {
     var d = lDraft(id), k = 'ex:' + id;
-    var kg = num(d.kg), reps = d.reps.map(num).filter(function (v) { return v !== null && v > 0 && v <= 100; });
+    var kg = num(d.kg), reps = d.reps.slice(0, setsFor(ui.session)).map(num).filter(function (v) { return v !== null && v > 0 && v <= 100; });
     if (!(kg > 0 && kg <= 1000) || !reps.length) { flash(k, 'Enter the weight and the reps for at least one set.', true); return; }
     if (!validDate(d.date)) { flash(k, 'Pick a date.', true); return; }
     try {
       await store.add({ kind: 'lift', ex: id, date: d.date, kg: kg, reps: reps, at: Date.now() });
-      d.reps = ['', '', ''];
+      d.reps = [];
       flash(k, 'Saved ' + fmtKg(kg) + ' kg × ' + reps.join(' · ') + '.');
     } catch (e) { flash(k, 'Could not save. Check your connection and try again.', true); }
   }
@@ -1506,6 +1550,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
     if (t.getAttribute('data-draft') === 'weight') { ui.dw[f] = t.value; return; }
     if (t.getAttribute('data-draft') === 'cal') { ui.dc[f] = t.value; return; }
     if (t.getAttribute('data-draft') === 'imp') { ui.impText = t.value; return; }
+    if (t.getAttribute('data-draft') === 'sets') { if (e.type === 'change') saveSets(t.getAttribute('data-s'), t.value); return; }
     if (t.getAttribute('data-draft') === 'xd') {
       if (!ui.xd) return;
       ui.xd[f] = t.value;
@@ -1573,7 +1618,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
 <script>
 (function () {
   'use strict';
-  var APP_VERSION = '2026-12-17.1';
+  var APP_VERSION = '2026-12-17.2';
   var shown = false;
   function check() {
     if (shown || !window.fetch || location.protocol.indexOf('http') !== 0) return;
