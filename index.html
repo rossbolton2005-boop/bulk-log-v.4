@@ -304,7 +304,8 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
   var STEP = { 'flat-db': 2, 'incline-db': 2, 'shoulder-db': 2, 'lat-raise': 2.5, 'pushdown': 2.5, 'oh-ext': 2.5, 'preacher': 2.5, 'hammer': 2, 'pulldown': 2.5, 'cable-row': 2.5, 'upper-row': 2.5, 'leg-press': 5, 'leg-press-pl': 10, 'calf': 5, 'hack': 5, 'leg-curl': 2.5 };
   var PUSH = ['flat-db', 'incline-db', 'shoulder-db', 'lat-raise', 'pushdown', 'oh-ext'];
   var PULL = ['preacher', 'hammer', 'pulldown', 'cable-row', 'upper-row'];
-  var LEGS = ['leg-press', 'leg-press-pl', 'calf', 'hack', 'leg-curl', 'rdl'];
+  /* The pin-stack leg press ('leg-press') has been dropped from the sessions; its history is kept but hidden. */
+  var LEGS = ['leg-press-pl', 'calf', 'hack', 'leg-curl', 'rdl'];
   var SESS = [
     { id: 'Push',  c: '--plate-red',    ex: PUSH },
     { id: 'Pull',  c: '--plate-blue',   ex: PULL },
@@ -641,7 +642,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
     if (liftsFor('leg-press-pl').length) return true;
     return liftsFor('leg-press').some(function (l) { return stackMaxed('leg-press', l); });
   }
-  function sessionEx(s) { return s.ex.filter(function (id) { return id !== 'leg-press-pl' || plUnlocked(); }); }
+  function sessionEx(s) { return s.ex.slice(); }
   function defKg(ex, l) { var k = shownTarget(ex, l); return k === null ? '' : fmtKg(k); }
 
   /* What to put on each side of a plate-loaded machine for a given total. */
@@ -1618,7 +1619,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
 <script>
 (function () {
   'use strict';
-  var APP_VERSION = '2026-12-17.2';
+  var APP_VERSION = '2026-12-17.3';
   var shown = false;
   function check() {
     if (shown || !window.fetch || location.protocol.indexOf('http') !== 0) return;
