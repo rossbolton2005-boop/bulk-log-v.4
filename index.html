@@ -314,7 +314,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
     { id: 'Push',  c: '--plate-red',    ex: PUSH },
     { id: 'Pull',  c: '--plate-blue',   ex: PULL },
     { id: 'Legs',  c: '--plate-yellow', ex: LEGS },
-    { id: 'Upper', c: '--plate-green',  ex: PUSH.concat(PULL) },
+    { id: 'Upper', c: '--plate-green',  ex: PUSH.concat(PULL).filter(function (id) { return id !== 'upper-row'; }) },
     { id: 'Lower', c: '--plate-white',  ex: LEGS }
   ];
 
@@ -1714,7 +1714,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
 <script>
 (function () {
   'use strict';
-  var APP_VERSION = '2026-12-17.4';
+  var APP_VERSION = '2026-12-17.5';
   var shown = false;
   function check() {
     if (shown || !window.fetch || location.protocol.indexOf('http') !== 0) return;
