@@ -10,6 +10,14 @@ A single-page gym and bodyweight tracker for a lean bulk. Plain HTML, CSS and Ja
 - Bodyweight, calories and macros, weekly summary, records and volume charts.
 - Export all data as tab-separated text and import it again.
 
+## Updates
+
+This repository is the permanent home of the app, at `https://rossbolton2005-boop.github.io/bulk-log-v.4/`. Changes are pushed here directly and GitHub Pages republishes them within a couple of minutes.
+
+`version.json` holds the current version, and `index.html` has the same value in `APP_VERSION`. When the two differ (an older copy is open or cached), the app shows a "New version available" bar; tapping **Update** reloads the latest version. Bump both values together on every change.
+
+Your logged data lives in the browser's local storage under `bulklog.v1`, which code updates do not touch.
+
 ## Where your data is stored
 
 When this page is hosted on GitHub Pages it stores everything in the **browser's local storage** on the device you use. Nothing is sent anywhere.
