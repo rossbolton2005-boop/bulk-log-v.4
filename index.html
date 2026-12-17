@@ -257,6 +257,10 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
 .cform .span2 { grid-column: span 2; }
 .cform .span3 { grid-column: 1 / -1; }
 .big.sm { font-size: 26px; }
+.rnav { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; text-align: center; margin: 4px 0 10px; }
+.ic.rot90 { transform: rotate(90deg); }
+.ic.rot270 { transform: rotate(-90deg); }
+.h3 { font-size: 14px; font-weight: 600; margin: 16px 0 4px; }
 .foot { margin: 0; color: var(--muted); font-size: 12px; text-align: center; }
 
 @media (max-width: 380px) {
@@ -444,7 +448,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
   /* ---------- state ---------- */
   var LS = 'bulklog.v1', LS_UI = 'bulklog.ui';
   var entries = [];
-  var ui = { tab: 'strength', session: 'Push', mode: 'workout', edit: null, exp: false, imp: false, impText: '', dc: { kcal: '', p: '', c: '', f: '', date: todayStr() }, setOpen: null, sd: null, xd: null, open: null, confirm: null, msg: null, dl: {}, dw: { kg: '', date: todayStr() }, ord: {}, reorder: false };
+  var ui = { tab: 'strength', session: 'Push', mode: 'workout', edit: null, exp: false, imp: false, impText: '', dc: { kcal: '', p: '', c: '', f: '', date: todayStr() }, setOpen: null, sd: null, xd: null, open: null, confirm: null, msg: null, dl: {}, dw: { kg: '', date: todayStr() }, ord: {}, reorder: false, rw: 0 };
   var TABS = ['strength', 'weight', 'schedule', 'settings'];
   try { var h = (location.hash || '').replace('#', ''); if (TABS.indexOf(h) >= 0) ui.tab = h; } catch (e) {}
   try { var sv = localStorage.getItem(LS_UI); if (sv && SESS.some(function (s) { return s.id === sv; })) ui.session = sv; } catch (e) {}
@@ -705,10 +709,10 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
     return { days: days, roll: roll, cur: win(T - 6, T), prev: win(T - 13, T - 7) };
   }
 
-  function verdict(s) {
+  function verdict(s, calLo, calHi) {
     if (!s.cur || !s.prev || s.cur.n < 4 || s.prev.n < 4) return { c: 'idle', h: 'Keep logging', t: 'Weigh in every morning. The check starts once you have at least 4 weigh-ins in each of two weeks, then the weekly averages are compared with your +0.5 kg a week target.' };
     var r = s.cur.avg - s.prev.avg;
-    var T0 = dayNum(todayStr()), ca = calAvg(T0 - 6, T0), useCal = !!(ca && ca.n >= 4);
+    var T0 = dayNum(todayStr()), ca = calLo === undefined ? calAvg(T0 - 6, T0) : calAvg(calLo, calHi), useCal = !!(ca && ca.n >= 4);
     var fk = function (v) { return Math.round(v).toLocaleString('en-GB'); };
     if (r > 0.7) {
       if (useCal && ca.avg > CAL_TARGET + 150) return { c: 'warn', h: 'Gaining faster than target', t: 'You averaged ' + fk(ca.avg) + ' kcal against a ' + fk(CAL_TARGET) + ' target. Bring intake back to ' + fk(CAL_TARGET) + ' first, then reassess next week.' };
@@ -933,23 +937,112 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
     });
     return o;
   }
-  function summaryPanel() {
-    var T = dayNum(todayStr()), ws = weightStats(), v = verdict(ws), c1 = sumWindow(T - 6, T), c0 = sumWindow(T - 13, T - 7);
-    var ca = calAvg(T - 6, T), pa = macroAvg('p', T - 6, T);
+  /* ---------- weekly report: one calendar week (Mon to Sun), browsable with ui.rw (0 = this week, -1 = last week ...) ---------- */
+  function weekBounds(off) {
+    var T = dayNum(todayStr()), mon = T - ((new Date(T * 86400000).getUTCDay() + 6) % 7) + off * 7;
+    return { lo: mon, hi: mon + 6, T: T, cur: off === 0 };
+  }
+  function avgWeight(lo, hi) {
+    var by = {};
+    entries.forEach(function (e) { if (e.kind !== 'weight') return; var n = dayNum(e.date); if (n >= lo && n <= hi) (by[n] = by[n] || []).push(e.kg); });
+    var v = Object.keys(by).map(function (k) { return by[k].reduce(function (a, b) { return a + b; }, 0) / by[k].length; });
+    return v.length ? { avg: v.reduce(function (a, b) { return a + b; }, 0) / v.length, n: v.length } : null;
+  }
+  function bestOf(list) { return list.slice().sort(function (a, b) { return e1rm(b) - e1rm(a); })[0]; }
+  /* How each lift trained this week compares with the last time before the week. */
+  function liftChanges(lo, hi) {
+    var out = [];
+    Object.keys(EX).forEach(function (id) {
+      var all = liftsFor(id), wk = all.filter(function (l) { var d = dayNum(l.date); return d >= lo && d <= hi; });
+      if (!wk.length) return;
+      var before = all.filter(function (l) { return dayNum(l.date) < lo; })[0], now = bestOf(wk), st = 'new';
+      if (before) {
+        var a = e1rm(now), b = e1rm(before);
+        st = now.kg > before.kg + 0.01 ? 'up' : a > b + 0.01 ? 'up' : a < b - 0.01 ? 'down' : 'same';
+      }
+      out.push({ id: id, now: now, before: before, st: st });
+    });
+    var rank = { up: 0, new: 1, same: 2, down: 3 };
+    return out.sort(function (a, b) { return rank[a.st] - rank[b.st]; });
+  }
+  /* A lift is stalled when its last 3 sessions (up to the end of the week) beat nothing that came before them. */
+  function stalls(hi) {
+    var out = [];
+    Object.keys(EX).forEach(function (id) {
+      var h = liftsFor(id).filter(function (l) { return dayNum(l.date) <= hi; });
+      if (h.length < 4) return;
+      var last3 = h.slice(0, 3), prior = h.slice(3);
+      var bestPrior = Math.max.apply(null, prior.map(e1rm)), best3 = Math.max.apply(null, last3.map(e1rm));
+      if (best3 <= bestPrior + 0.01 && dayNum(h[0].date) > hi - 14) out.push({ id: id, last: h[0] });
+    });
+    return out;
+  }
+  function liftTxt(id, l) { return fmtKg(l.kg) + (EX[id].each ? ' kg each' : ' kg') + ' × ' + l.reps.join(' · '); }
+  function reportData(off) {
+    var w = weekBounds(off), lo = w.lo, hi = w.hi, upTo = w.cur ? w.T : hi;
+    var ww = avgWeight(lo, upTo), wp = avgWeight(lo - 7, lo - 1);
+    var v = verdict({ cur: ww, prev: wp }, lo, upTo);
+    var c1 = sumWindow(lo, upTo), c0 = sumWindow(lo - 7, lo - 1);
+    var logged = {}, planned = [], missed = [];
+    entries.forEach(function (e) { if (e.kind === 'lift') logged[dayNum(e.date)] = true; });
+    for (var d = lo; d <= hi; d++) {
+      var p = planFor(d);
+      if (p === 'Rest') continue;
+      planned.push(d);
+      if (!logged[d] && (d < w.T || !w.cur)) missed.push({ d: d, p: p });
+    }
+    /* Sessions count any day with lifts, so a session moved to another day still counts. Today only counts as due once it is logged. */
+    var done = c1.sessions, due = planned.filter(function (x) { return x < w.T || !w.cur || (x === w.T && logged[x]); }).length;
+    if (done >= due) missed = [];
+    return { w: w, upTo: upTo, ww: ww, wp: wp, v: v, ca: calAvg(lo, upTo), pa: macroAvg('p', lo, upTo), c1: c1, c0: c0, done: done, due: due, planned: planned.length, missed: missed, lifts: liftChanges(lo, upTo), stalls: stalls(upTo) };
+  }
+  function reportPanel() {
+    var r = reportData(ui.rw), w = r.w;
     var fk = function (x) { return Math.round(x).toLocaleString('en-GB'); };
-    var sg = function (x, d) { return (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d); };
-    var volPct = c0.vol > 0 ? Math.round((c1.vol - c0.vol) / c0.vol * 100) : null;
+    var sg = function (x, dp) { return (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(dp); };
     var row = function (label, value, sub) { return '<li class="sum"><span><b>' + label + '</b><br><span class="when">' + sub + '</span></span><span class="big sm">' + value + '</span></li>'; };
-    var uniq = [];
-    c1.recs.forEach(function (l) { if (uniq.indexOf(EX[l.ex].n) < 0) uniq.push(EX[l.ex].n); });
-    var names = uniq.slice(0, 3).map(esc).join(', ') + (uniq.length > 3 ? ' and ' + (uniq.length - 3) + ' more' : '');
-    return '<div class="panel"><h2 class="h2">' + ic('activity') + 'Weekly summary</h2><p class="hint">The last 7 days up to today, compared with the 7 days before.</p>' +
-      '<div class="verdict ' + v.c + '"><b>' + esc(v.h) + '</b><span>' + esc(v.t) + '</span></div><ul class="list">' +
-      row('Weight', ws.cur ? ws.cur.avg.toFixed(1) + ' kg' : '–', (ws.cur ? ws.cur.n + ' of 7 weigh-ins' : 'no weigh-ins') + (ws.cur && ws.prev ? ', ' + sg(ws.cur.avg - ws.prev.avg, 1) + ' kg on the week before (target +0.5)' : '')) +
-      row('Calories', ca ? fk(ca.avg) + ' kcal' : '–', (ca ? ca.n + ' of 7 days logged, ' : 'nothing logged, ') + 'target ' + fk(CAL_TARGET)) +
-      row('Protein', pa ? fk(pa.avg) + ' g' : '–', pa ? (pa.avg < 130 ? 'below your 130 to 160 g target' : pa.avg > 160 ? 'above your 130 to 160 g target' : 'within your 130 to 160 g target') : 'not logged') +
-      row('Training', c1.sessions + ' of ' + c1.planned, fk(c1.vol) + ' kg lifted' + (volPct !== null ? ', ' + (volPct >= 0 ? '+' : '−') + Math.abs(volPct) + '% on the week before' : '')) +
-      row('Records', String(uniq.length), uniq.length ? names : 'none this week') + '</ul></div>';
+    var title = w.cur ? 'This week' : ui.rw === -1 ? 'Last week' : fmtShort(w.lo) + ' to ' + fmtShort(w.hi);
+    var volPct = r.c0.vol > 0 ? Math.round((r.c1.vol - r.c0.vol) / r.c0.vol * 100) : null;
+    var nav = '<div class="rnav"><button type="button" class="ordbtn" data-act="rw" data-dir="-1" aria-label="Previous week">' + ic('chevron', 'rot90') + '</button>' +
+      '<span><b>' + esc(title) + '</b><br><span class="when">' + fmtDay(w.lo) + ' to ' + fmtDay(w.hi) + (w.cur ? ' (so far)' : '') + '</span></span>' +
+      '<button type="button" class="ordbtn" data-act="rw" data-dir="1" aria-label="Next week"' + (w.cur ? ' disabled' : '') + '>' + ic('chevron', 'rot270') + '</button></div>';
+    var chip = { up: '<span class="badge good">' + ic('up') + 'Up</span>', new: '<span class="badge">First time</span>', same: '<span class="badge">Same</span>', down: '<span class="badge warn">' + ic('down') + 'Down</span>' };
+    var ups = r.lifts.filter(function (x) { return x.st === 'up'; }).length;
+    var lifts = r.lifts.length ? '<ul class="list">' + r.lifts.map(function (x) {
+      return '<li class="sum"><span><b>' + esc(EX[x.id].n) + '</b><br><span class="when">' + liftTxt(x.id, x.now) + (x.before ? ' (was ' + liftTxt(x.id, x.before) + ')' : '') + '</span></span>' + chip[x.st] + '</li>';
+    }).join('') + '</ul>' : '<p class="empty">No lifts logged this week.</p>';
+    var st = r.stalls.length ? '<div class="verdict warn"><b>Stalled for 3 sessions</b><span>' + r.stalls.map(function (x) { return esc(EX[x.id].n); }).join(', ') +
+      '. Check you are hitting your calories and sleep first. If that is fine, drop about 10% for one session and build back up, or swap to a similar exercise for a few weeks.' +
+      (r.stalls.some(function (x) { return x.id === 'rdl'; }) ? ' For the RDL, stay where your back is comfortable rather than forcing progress.' : '') + '</span></div>' : '';
+    return '<div class="panel"><h2 class="h2">' + ic('activity') + 'Weekly report</h2>' + nav +
+      '<div class="verdict ' + r.v.c + '"><b>' + esc(r.v.h) + '</b><span>' + esc(r.v.t) + '</span></div><ul class="list">' +
+      row('Weight', r.ww ? r.ww.avg.toFixed(1) + ' kg' : '–', (r.ww ? r.ww.n + ' of 7 weigh-ins' : 'no weigh-ins') + (r.ww && r.wp ? ', ' + sg(r.ww.avg - r.wp.avg, 1) + ' kg on the week before (target +0.5)' : '')) +
+      row('Calories', r.ca ? fk(r.ca.avg) + ' kcal' : '–', (r.ca ? r.ca.n + ' days logged, ' : 'nothing logged, ') + 'target ' + fk(CAL_TARGET)) +
+      row('Protein', r.pa ? fk(r.pa.avg) + ' g' : '–', r.pa ? (r.pa.avg < 130 ? 'below your 130 to 160 g target' : r.pa.avg > 160 ? 'above your 130 to 160 g target' : 'within your 130 to 160 g target') : 'not logged') +
+      row('Sessions', r.done + ' of ' + (w.cur ? r.due : r.planned), r.missed.length ? 'Missed: ' + r.missed.map(function (m) { return m.p + ' (' + fmtDay(m.d) + ')'; }).join(', ') : (w.cur ? 'none missed so far' : 'none missed')) +
+      row('Volume', fk(r.c1.vol) + ' kg', volPct !== null ? sg(volPct, 0) + '% on the week before' : 'nothing to compare with') +
+      row('Lifts up', ups + ' of ' + r.lifts.length, r.c1.recs.length ? r.c1.recs.length + ' new ' + (r.c1.recs.length === 1 ? 'record' : 'records') : 'no new records') + '</ul>' +
+      '<h3 class="h3">Lift by lift</h3><p class="hint">Your best set this week against the last time you did it before the week.</p>' + lifts + st +
+      '<div class="acts"><button type="button" class="btn alt" data-act="copy-report">' + ic('copy') + 'Copy report</button></div>' + msgHtml('rep') +
+      '<p class="hint">Paste the copied report to Claude if you want your calories or training adjusted.</p></div>';
+  }
+  function reportText() {
+    var r = reportData(ui.rw), w = r.w, fk = function (x) { return Math.round(x).toLocaleString('en-GB'); };
+    var L = ['Bulk Log weekly report: ' + fmtDay(w.lo) + ' to ' + fmtDay(w.hi) + (w.cur ? ' (so far)' : ''), '',
+      r.v.h + '. ' + r.v.t,
+      'Weight: ' + (r.ww ? r.ww.avg.toFixed(1) + ' kg avg (' + r.ww.n + ' weigh-ins)' : 'no weigh-ins') + (r.ww && r.wp ? ', change ' + (r.ww.avg - r.wp.avg >= 0 ? '+' : '') + (r.ww.avg - r.wp.avg).toFixed(1) + ' kg' : ''),
+      'Calories: ' + (r.ca ? fk(r.ca.avg) + ' kcal avg (' + r.ca.n + ' days)' : 'not logged'),
+      'Protein: ' + (r.pa ? fk(r.pa.avg) + ' g avg' : 'not logged'),
+      'Sessions: ' + r.done + ' of ' + (w.cur ? r.due : r.planned) + (r.missed.length ? ', missed ' + r.missed.map(function (m) { return m.p; }).join(', ') : ''),
+      'Volume: ' + fk(r.c1.vol) + ' kg', '', 'Lifts:'];
+    r.lifts.forEach(function (x) { L.push('- ' + EX[x.id].n + ': ' + liftTxt(x.id, x.now) + (x.before ? ' (was ' + liftTxt(x.id, x.before) + ')' : '') + ' [' + (x.st === 'new' ? 'first time' : x.st) + ']'); });
+    if (r.stalls.length) L.push('', 'Stalled 3 sessions: ' + r.stalls.map(function (x) { return EX[x.id].n; }).join(', '));
+    return L.join('\n');
+  }
+  function copyReport() {
+    var txt = reportText();
+    var fb = function () { flash('rep', 'Copying was blocked here. Try again, or take a screenshot instead.', true); };
+    try { navigator.clipboard.writeText(txt).then(function () { flash('rep', 'Report copied.'); }, fb); } catch (e) { fb(); }
   }
 
   /* ---------- calories (typed in from Nutracheck) ---------- */
@@ -1233,7 +1326,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
 
   var SCHED = {
     weigh: { days: [0, 1, 2, 3, 4, 5, 6], time: '07:30', what: 'Weigh-in', how: 'On waking, after the toilet, before food or drink. Same scales, same clothing.' },
-    check: { day: 'Sunday', time: '08:00', what: 'Weekly check', how: 'Read the weekly summary at the top of this tab. Change calories by 150 to 250 if you are off the +0.5 kg target.' }
+    check: { day: 'Sunday', time: '08:00', what: 'Weekly check', how: 'Read the weekly report at the top of this tab. Change calories by 150 to 250 if you are off the +0.5 kg target.' }
   };
   function viewSchedule() {
     var T = dayNum(todayStr()), mon = T - ((new Date(T * 86400000).getUTCDay() + 6) % 7);
@@ -1246,7 +1339,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
       return '<div class="day ' + st + (d === T ? ' now' : '') + '"><span class="dn">' + nm + '</span><span class="dd">' + new Date(d * 86400000).getUTCDate() + '</span><span class="ds">' + label + '</span></div>';
     }).join('');
     var todayDone = !!logged[T], ti = T - mon, nd = SCHED.weigh.days.filter(function (x) { return x > ti; })[0], nextName = names[nd === undefined ? SCHED.weigh.days[0] : nd], dueToday = SCHED.weigh.days.indexOf(ti) >= 0;
-    return '<section class="stack" id="schedule">' + summaryPanel() + trainingWeekPanel() +
+    return '<section class="stack" id="schedule">' + reportPanel() + trainingWeekPanel() +
       '<div class="panel"><h2 class="h2">' + ic('scale') + 'Weigh-ins this week</h2><div class="week">' + cells + '</div>' +
       '<div class="verdict ' + (todayDone ? 'good' : dueToday ? 'warn' : '') + '"><b>' + (todayDone ? 'Today\'s weigh-in is logged' : dueToday ? 'Weigh-in due today at ' + SCHED.weigh.time : 'No weigh-in today. Next: ' + nextName + ' at ' + SCHED.weigh.time) + '</b><span>' + done + ' of ' + SCHED.weigh.days.length + ' weigh-ins logged this week. A full week gives the cleanest weekly average.</span></div></div>' +
       '<div class="panel"><h2 class="h2">' + ic('bell') + 'Reminders</h2><ul class="list">' +
@@ -1527,6 +1620,8 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
     else if (a === 'reorder-reset') { resetOrder(); }
     else if (a === 'move') { moveEx(t.getAttribute('data-ex'), Number(t.getAttribute('data-dir'))); }
     else if (a === 'same') { sameAsLast(t.getAttribute('data-ex')); }
+    else if (a === 'rw') { ui.rw = Math.min(0, ui.rw + Number(t.getAttribute('data-dir'))); render(); }
+    else if (a === 'copy-report') { copyReport(); }
     else if (a === 'mode') {
       ui.mode = t.getAttribute('data-v');
       try { localStorage.setItem('bulklog.mode', ui.mode); } catch (x) {}
@@ -1619,7 +1714,7 @@ h1 { margin: 0; font: 700 30px/0.95 var(--f-display); letter-spacing: 0.04em; te
 <script>
 (function () {
   'use strict';
-  var APP_VERSION = '2026-12-17.3';
+  var APP_VERSION = '2026-12-17.4';
   var shown = false;
   function check() {
     if (shown || !window.fetch || location.protocol.indexOf('http') !== 0) return;
